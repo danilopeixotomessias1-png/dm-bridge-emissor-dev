@@ -14,10 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Conferir documento
+      - name: Gerar servicos-publicos.json a partir da chave do segredo
+        env:
+          SEGREDO: ${{ secrets.CATALOGO_76_SEGREDO }}
         run: |
-          python3 -c "import json;json.load(open('servicos-publicos.json'))"
+          pip install --quiet cryptography
+          python3 scripts/emissor.py servicos > servicos-publicos.json
           test "$(stat -c %s servicos-publicos.json)" -le 4096
+          cat servicos-publicos.json
           sha256sum servicos-publicos.json
 
       - name: Atestar servicos-publicos.json
@@ -26,7 +30,7 @@ jobs:
         with:
           subject-path: servicos-publicos.json
 
-      - name: Preparar arquivos de entrega
+      - name: Preparar e conferir arquivos de entrega
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -51,7 +55,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="servicos-7.6-${GITHUB_SHA}"
+          tag="servicos-7.6-${GITHUB_SHA}-${GITHUB_RUN_ID}"
           gh release create "$tag" entrega/* \
             --title "Servicos publicos 7.6 DEV (${GITHUB_SHA})" \
-            --notes "DEV - nao testado em Windows. Atestado do GitHub Actions sobre servicos-publicos.json no commit ${GITHUB_SHA}."
+            --notes "DEV - nao testado em Windows. Atestado do GitHub Actions sobre servicos-publicos.json, commit ${GITHUB_SHA}."

@@ -1,0 +1,68 @@
+"""Emissor DEV do DM RFID Bridge 7.6 (nao testado em Windows).
+
+A chave Ed25519 catalogo-7.6 e derivada do segredo do repositorio
+(SHA-256 do valor) e so existe dentro da execucao do GitHub Actions.
+"""
+import base64
+import hashlib
+import json
+import os
+import sys
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+ORIGEM = "https://796c713a-145d-48d5-82a4-9f6f998ed9f2-00-210ed870oljpj.janeway.replit.dev"
+RECEITA = "098b596ca5ff25e64245d728ab763795d15cfe06fb5074476de01405a0b37b3f"
+CARGA = "319df2ce11e7908334a0b17f90b060ee960cdffe1cd4c010e0a78cbc0ca813ae"
+
+
+def chave():
+    segredo = os.environ.get("SEGREDO", "").strip()
+    if len(segredo) < 32:
+        sys.exit("segredo CATALOGO_76_SEGREDO ausente ou curto demais")
+    return Ed25519PrivateKey.from_private_bytes(hashlib.sha256(segredo.encode()).digest())
+
+
+def x_publico(k):
+    return base64.urlsafe_b64encode(k.public_key().public_bytes_raw()).rstrip(b"=").decode()
+
+
+def servicos():
+    k = chave()
+    doc = {
+        "finalidade": "servicos-de-liberacao-do-bridge-dev",
+        "versao": "7.6",
+        "origem": ORIGEM,
+        "receitaSha256": RECEITA,
+        "cargaSha256": CARGA,
+        "keys": [{
+            "kty": "OKP", "crv": "Ed25519", "x": x_publico(k), "use": "sig",
+            "alg": "EdDSA", "kid": "catalogo-7.6", "key_ops": ["verify"],
+        }],
+    }
+    sys.stdout.write(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+
+
+def assinar(saida):
+    dados = base64.b64decode(os.environ["CATALOGO_B64"], validate=True)
+    if hashlib.sha256(dados).hexdigest() != os.environ["ESPERADO"].strip().lower():
+        sys.exit("SHA-256 do catalogo nao confere")
+    json.loads(dados)
+    k = chave()
+    sig = k.sign(dados)
+    k.public_key().verify(sig, dados)
+    assert len(sig) == 64
+    with open(os.path.join(saida, "catalogo.json"), "wb") as f:
+        f.write(dados)
+    with open(os.path.join(saida, "catalogo.sig"), "wb") as f:
+        f.write(sig)
+    print("x catalogo-7.6:", x_publico(k))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["servicos"]:
+        servicos()
+    elif len(sys.argv) == 3 and sys.argv[1] == "assinar":
+        assinar(sys.argv[2])
+    else:
+        sys.exit("uso: emissor.py servicos | assinar DIR")
