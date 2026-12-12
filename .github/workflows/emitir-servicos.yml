@@ -1,0 +1,57 @@
+name: Emitir servicos publicos 7.6 DEV
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  emitir:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Conferir documento
+        run: |
+          python3 -c "import json;json.load(open('servicos-publicos.json'))"
+          test "$(stat -c %s servicos-publicos.json)" -le 4096
+          sha256sum servicos-publicos.json
+
+      - name: Atestar servicos-publicos.json
+        id: atestado
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: servicos-publicos.json
+
+      - name: Preparar arquivos de entrega
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p entrega
+          cp servicos-publicos.json entrega/servicos-publicos.json
+          cp "${{ steps.atestado.outputs.bundle-path }}" entrega/atestado.sigstore.json
+          gh attestation trusted-root > entrega/raizes-da-plataforma.jsonl
+          gh attestation verify entrega/servicos-publicos.json \
+            --bundle entrega/atestado.sigstore.json \
+            --custom-trusted-root entrega/raizes-da-plataforma.jsonl \
+            --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/emitir-servicos.yml" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --source-ref refs/heads/main \
+            --source-digest "${{ github.sha }}" \
+            --signer-digest "${{ github.sha }}" \
+            --deny-self-hosted-runners \
+            --hostname github.com
+          cd entrega && sha256sum * | tee SHA256SUMS.txt
+
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="servicos-7.6-${GITHUB_SHA}"
+          gh release create "$tag" entrega/* \
+            --title "Servicos publicos 7.6 DEV (${GITHUB_SHA})" \
+            --notes "DEV - nao testado em Windows. Atestado do GitHub Actions sobre servicos-publicos.json no commit ${GITHUB_SHA}."

@@ -1,0 +1,57 @@
+name: Assinar catalogo 7.6 DEV
+
+on:
+  workflow_dispatch:
+    inputs:
+      catalogo_b64:
+        description: "Bytes exatos de catalogo.json em base64"
+        required: true
+      catalogo_sha256:
+        description: "SHA-256 esperado de catalogo.json"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  assinar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assinar com a chave catalogo-7.6
+        env:
+          CHAVE: ${{ secrets.CATALOGO_76_ED25519_SEED_B64 }}
+          CATALOGO_B64: ${{ inputs.catalogo_b64 }}
+          ESPERADO: ${{ inputs.catalogo_sha256 }}
+        run: |
+          pip install --quiet cryptography
+          python3 - <<'PY'
+          import base64, hashlib, json, os, sys
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          dados = base64.b64decode(os.environ["CATALOGO_B64"], validate=True)
+          if hashlib.sha256(dados).hexdigest() != os.environ["ESPERADO"].strip().lower():
+              sys.exit("SHA-256 do catalogo nao confere")
+          json.loads(dados)
+          chave = Ed25519PrivateKey.from_private_bytes(base64.b64decode(os.environ["CHAVE"]))
+          servicos = json.load(open("servicos-publicos.json"))
+          x = next(k["x"] for k in servicos["keys"] if k["kid"] == "catalogo-7.6")
+          pub = chave.public_key().public_bytes_raw()
+          if base64.urlsafe_b64encode(pub).rstrip(b"=").decode() != x:
+              sys.exit("chave do segredo nao corresponde a catalogo-7.6")
+          sig = chave.sign(dados)
+          chave.public_key().verify(sig, dados)
+          os.makedirs("saida", exist_ok=True)
+          open("saida/catalogo.json", "wb").write(dados)
+          open("saida/catalogo.sig", "wb").write(sig)
+          PY
+          cd saida && sha256sum * | tee SHA256SUMS.txt
+
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="catalogo-7.6-${{ inputs.catalogo_sha256 }}"
+          gh release create "$tag" saida/* \
+            --title "Catalogo 7.6 DEV assinado" \
+            --notes "DEV - nao testado em Windows. Assinatura Ed25519 (kid catalogo-7.6) dos bytes exatos de catalogo.json."
